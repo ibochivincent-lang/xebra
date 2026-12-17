@@ -206,6 +206,190 @@ export function Grouped({ value }: { value: string }) {
   );
 }
 
+interface BarcodeDetectorLike {
+  detect(source: HTMLVideoElement): Promise<Array<{ rawValue?: string }>>;
+}
+
+interface BarcodeDetectorCtor {
+  new (opts?: { formats?: string[] }): BarcodeDetectorLike;
+}
+
+/**
+ * True only when the browser has `BarcodeDetector`, camera access (`getUserMedia`), and a coarse
+ * pointer (phone/tablet). Desktop webcams are out of scope, so the button stays hidden there.
+ */
+export function supportsQrScan(
+  win: Pick<Window, "matchMedia"> & { BarcodeDetector?: BarcodeDetectorCtor } =
+    typeof window !== "undefined"
+      ? (window as Window & { BarcodeDetector?: BarcodeDetectorCtor })
+      : ({} as Window & { BarcodeDetector?: BarcodeDetectorCtor }),
+  nav: { mediaDevices?: { getUserMedia?: unknown } } = typeof navigator !== "undefined"
+    ? navigator
+    : {},
+): boolean {
+  if (typeof win.BarcodeDetector !== "function") return false;
+  if (typeof nav.mediaDevices?.getUserMedia !== "function") return false;
+  if (typeof win.matchMedia !== "function") return false;
+  return win.matchMedia("(pointer: coarse)").matches;
+}
+
+/** Extracts the raw address from a scanned QR value (plain address or payment URI). */
+export function parseScannedAddress(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  // Handle `web+stellar:pay?destination=G...`
+  if (/^web\+stellar:/i.test(trimmed)) {
+    const qIndex = trimmed.indexOf("?");
+    if (qIndex !== -1) {
+      const params = new URLSearchParams(trimmed.slice(qIndex + 1));
+      const dest = params.get("destination");
+      if (dest) return dest.trim().replace(/\s+/g, "");
+    }
+  }
+  // Handle `<scheme>:<address>[?query]` (ethereum:, solana:, stellar:, sui:, aptos:)
+  const schemeMatch = trimmed.match(/^(?:ethereum|solana|stellar|sui|aptos):([^?/@\s]+)/i);
+  if (schemeMatch?.[1]) return schemeMatch[1].trim();
+  return trimmed.replace(/\s+/g, "");
+}
+
+/** Plain-language explanation when the camera cannot be opened. */
+export function cameraErrorMessage(err: unknown): string {
+  const name = err instanceof Error ? err.name : "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Camera access was blocked. Allow camera permission in your browser settings to scan a QR code.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "No camera was found on this device.";
+  }
+  if (name === "NotReadableError") {
+    return "The camera is already in use by another app. Close it and try again.";
+  }
+  return "Could not open the camera. You can still paste the address instead.";
+}
+
+/** Stops every track on a camera MediaStream so the camera indicator turns off immediately. */
+export function stopCameraStream(stream: { getTracks(): Array<{ stop(): void }> } | null): void {
+  if (!stream) return;
+  for (const track of stream.getTracks()) track.stop();
+}
+
+function QrScanButton({
+  onScan,
+  disabled,
+}: {
+  onScan: (address: string) => void;
+  disabled?: boolean | undefined;
+}) {
+  const [supported, setSupported] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [camError, setCamError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    setSupported(supportsQrScan());
+  }, []);
+
+  const closeSheet = () => {
+    stopCameraStream(streamRef.current);
+    streamRef.current = null;
+    setOpen(false);
+    setCamError(null);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    let rafId = 0;
+
+    const start = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+        if (cancelled) {
+          stopCameraStream(stream);
+          return;
+        }
+        streamRef.current = stream;
+        const video = videoRef.current;
+        if (video) {
+          video.srcObject = stream;
+          await video.play();
+        }
+        const Ctor = (window as Window & { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
+        if (!Ctor) return;
+        const detector = new Ctor({ formats: ["qr_code"] });
+        const tick = async () => {
+          if (cancelled || !videoRef.current) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            const hit = codes.find((c) => c.rawValue)?.rawValue;
+            if (hit) {
+              const parsed = parseScannedAddress(hit);
+              if (parsed) {
+                onScan(parsed);
+                closeSheet();
+                return;
+              }
+            }
+          } catch {
+            // Keep scanning on transient frame errors.
+          }
+          if (!cancelled) rafId = requestAnimationFrame(tick);
+        };
+        rafId = requestAnimationFrame(tick);
+      } catch (err) {
+        if (!cancelled) setCamError(cameraErrorMessage(err));
+      }
+    };
+
+    void start();
+    return () => {
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      stopCameraStream(streamRef.current);
+      streamRef.current = null;
+    };
+  }, [open, onScan]);
+
+  if (!supported) return null;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="sm"
+        disabled={disabled}
+        onClick={() => {
+          setCamError(null);
+          setOpen(true);
+        }}
+      >
+        Scan QR
+      </button>
+      {open && (
+        <div className="qr-sheet" role="dialog" aria-modal="true" aria-label="Scan address QR code">
+          <div className="qr-sheet-head">
+            <span>Scan address QR</span>
+            <button type="button" className="sm" onClick={closeSheet}>
+              Close
+            </button>
+          </div>
+          {camError ? (
+            <p className="err" role="alert">
+              {camError}
+            </p>
+          ) : (
+            <video ref={videoRef} playsInline muted className="qr-video" />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
  * The receiver's address: the whole of it, read in fours when not being edited. Given `receiver`,
  * it also carries what the mockup puts around it: saved names on the label's line, the form's
@@ -280,12 +464,11 @@ export function AddressField({
     <div className="field">
       <div className="lab">
         <label htmlFor={id}>{label}</label>
-        {(aside || chips) && (
-          <div className="lab-aside">
-            {chips}
-            {aside}
-          </div>
-        )}
+        <div className="lab-aside">
+          {chips}
+          <QrScanButton onScan={onChange} disabled={disabled} />
+          {aside}
+        </div>
       </div>
       <div className={`well addr${bad ? " bad" : ""}`}>
         <div className={`stack${read ? " read" : ""}`}>
