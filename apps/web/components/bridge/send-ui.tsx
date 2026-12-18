@@ -219,10 +219,10 @@ interface BarcodeDetectorCtor {
  * pointer (phone/tablet). Desktop webcams are out of scope, so the button stays hidden there.
  */
 export function supportsQrScan(
-  win: Pick<Window, "matchMedia"> & { BarcodeDetector?: BarcodeDetectorCtor } =
-    typeof window !== "undefined"
-      ? (window as Window & { BarcodeDetector?: BarcodeDetectorCtor })
-      : ({} as Window & { BarcodeDetector?: BarcodeDetectorCtor }),
+  win: Pick<Window, "matchMedia"> & { BarcodeDetector?: BarcodeDetectorCtor } = typeof window !==
+  "undefined"
+    ? (window as Window & { BarcodeDetector?: BarcodeDetectorCtor })
+    : ({} as Window & { BarcodeDetector?: BarcodeDetectorCtor }),
   nav: { mediaDevices?: { getUserMedia?: unknown } } = typeof navigator !== "undefined"
     ? navigator
     : {},
@@ -273,6 +273,13 @@ export function stopCameraStream(stream: { getTracks(): Array<{ stop(): void }> 
   for (const track of stream.getTracks()) track.stop();
 }
 
+/** Known only in the browser, so the first render matches the server's. */
+function useQrScanSupported(): boolean {
+  const [supported, setSupported] = useState(false);
+  useEffect(() => setSupported(supportsQrScan()), []);
+  return supported;
+}
+
 function QrScanButton({
   onScan,
   disabled,
@@ -280,22 +287,17 @@ function QrScanButton({
   onScan: (address: string) => void;
   disabled?: boolean | undefined;
 }) {
-  const [supported, setSupported] = useState(false);
   const [open, setOpen] = useState(false);
   const [camError, setCamError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-
+  const sheet = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  // The form passes a new `onScan` on each render; the camera must not restart for that.
+  const scanned = useRef(onScan);
   useEffect(() => {
-    setSupported(supportsQrScan());
-  }, []);
-
-  const closeSheet = () => {
-    stopCameraStream(streamRef.current);
-    streamRef.current = null;
-    setOpen(false);
-    setCamError(null);
-  };
+    scanned.current = onScan;
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -329,8 +331,8 @@ function QrScanButton({
             if (hit) {
               const parsed = parseScannedAddress(hit);
               if (parsed) {
-                onScan(parsed);
-                closeSheet();
+                scanned.current(parsed);
+                sheet.current?.close();
                 return;
               }
             }
@@ -352,9 +354,7 @@ function QrScanButton({
       stopCameraStream(streamRef.current);
       streamRef.current = null;
     };
-  }, [open, onScan]);
-
-  if (!supported) return null;
+  }, [open]);
 
   return (
     <>
@@ -365,27 +365,35 @@ function QrScanButton({
         onClick={() => {
           setCamError(null);
           setOpen(true);
+          sheet.current?.showModal();
         }}
       >
         Scan QR
       </button>
-      {open && (
-        <div className="qr-sheet" role="dialog" aria-modal="true" aria-label="Scan address QR code">
-          <div className="qr-sheet-head">
-            <span>Scan address QR</span>
-            <button type="button" className="sm" onClick={closeSheet}>
-              Close
-            </button>
-          </div>
-          {camError ? (
-            <p className="err" role="alert">
-              {camError}
-            </p>
-          ) : (
-            <video ref={videoRef} playsInline muted className="qr-video" />
-          )}
+      {/* Closing it, by the button or Escape, stops the camera. */}
+      <dialog
+        ref={sheet}
+        className="xs-sheet"
+        aria-labelledby={titleId}
+        onClose={() => {
+          setOpen(false);
+          setCamError(null);
+        }}
+      >
+        <div className="sh">
+          <h2 id={titleId}>Scan address QR</h2>
+          <button type="button" className="sm" onClick={() => sheet.current?.close()}>
+            Close
+          </button>
         </div>
-      )}
+        {camError ? (
+          <p className="err" role="alert">
+            {camError}
+          </p>
+        ) : (
+          open && <video ref={videoRef} playsInline muted className="qr-video" />
+        )}
+      </dialog>
     </>
   );
 }
@@ -422,6 +430,7 @@ export function AddressField({
   /** Lines under the field: checks, errors, the memo link. */
   children?: ReactNode | undefined;
 }) {
+  const canScan = useQrScanSupported();
   const [editing, setEditing] = useState(false);
   // Known only in the browser, so the first render matches the server's and the button comes after.
   const [canPaste, setCanPaste] = useState(false);
@@ -464,11 +473,13 @@ export function AddressField({
     <div className="field">
       <div className="lab">
         <label htmlFor={id}>{label}</label>
-        <div className="lab-aside">
-          {chips}
-          <QrScanButton onScan={onChange} disabled={disabled} />
-          {aside}
-        </div>
+        {(aside || chips || canScan) && (
+          <div className="lab-aside">
+            {chips}
+            {canScan && <QrScanButton onScan={onChange} disabled={disabled} />}
+            {aside}
+          </div>
+        )}
       </div>
       <div className={`well addr${bad ? " bad" : ""}`}>
         <div className={`stack${read ? " read" : ""}`}>
