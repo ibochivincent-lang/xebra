@@ -16,12 +16,15 @@ import {
   useContext,
   useEffect,
   useId,
+  useReducer,
   useRef,
   useState,
 } from "react";
 import { friendlyAddressError, receiverRefusal } from "../../lib/address-family";
+import { coinDisplay } from "../../lib/coins";
 import { formatShortDate } from "../../lib/format-locale";
 import { canReadClipboard, readPastedAddress } from "../../lib/paste-address";
+import { looksLikePaymentLink, readPaymentLink } from "../../lib/payment-link";
 import { addressGroups, shortFigure, splitFigure } from "../../lib/send-format";
 import { memoOf } from "../../lib/stellar-memo";
 import { useFlash } from "../../lib/use-flash";
@@ -37,6 +40,10 @@ import {
   SendHold,
   StellarMemo,
   SwitchChain,
+  forgetLinkNotes,
+  keepLinkNotes,
+  linkNotesFor,
+  rememberLinkMemo,
   useEchoReceiver,
   useMismatch,
   useSavedReceiver,
@@ -108,9 +115,15 @@ export function SendBody({ children }: { children: ReactNode }) {
   );
 }
 
+/** A coin's own logo from `lib/coins.ts`, or its initial when there is no logo for it. */
 export function CoinLogo({ coin = "USDC" }: { coin?: string | undefined }) {
-  if (coin !== "USDC") return null;
-  return <img className="lg" src="/tokens/usdc.svg" alt="" width={22} height={22} />;
+  const logo = coinDisplay(coin)?.logoPath;
+  if (logo) return <img className="lg" src={logo} alt="" width={22} height={22} />;
+  return (
+    <span className="lg lg-initial" aria-hidden="true">
+      {coin.trim().charAt(0).toUpperCase()}
+    </span>
+  );
 }
 
 export function ChainLogo({ chain }: { chain: string }) {
@@ -168,6 +181,7 @@ export function AmountField({
       <div className={`well amt${error ? " bad" : ""}`}>
         <input
           id={id}
+          name="amount"
           className="num"
           inputMode="decimal"
           autoComplete="off"
@@ -231,25 +245,6 @@ export function supportsQrScan(
   if (typeof nav.mediaDevices?.getUserMedia !== "function") return false;
   if (typeof win.matchMedia !== "function") return false;
   return win.matchMedia("(pointer: coarse)").matches;
-}
-
-/** Extracts the raw address from a scanned QR value (plain address or payment URI). */
-export function parseScannedAddress(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  // Handle `web+stellar:pay?destination=G...`
-  if (/^web\+stellar:/i.test(trimmed)) {
-    const qIndex = trimmed.indexOf("?");
-    if (qIndex !== -1) {
-      const params = new URLSearchParams(trimmed.slice(qIndex + 1));
-      const dest = params.get("destination");
-      if (dest) return dest.trim().replace(/\s+/g, "");
-    }
-  }
-  // Handle `<scheme>:<address>[?query]` (ethereum:, solana:, stellar:, sui:, aptos:)
-  const schemeMatch = trimmed.match(/^(?:ethereum|solana|stellar|sui|aptos):([^?/@\s]+)/i);
-  if (schemeMatch?.[1]) return schemeMatch[1].trim();
-  return trimmed.replace(/\s+/g, "");
 }
 
 /** Plain-language explanation when the camera cannot be opened. */
@@ -329,12 +324,9 @@ function QrScanButton({
             const codes = await detector.detect(videoRef.current);
             const hit = codes.find((c) => c.rawValue)?.rawValue;
             if (hit) {
-              const parsed = parseScannedAddress(hit);
-              if (parsed) {
-                scanned.current(parsed);
-                sheet.current?.close();
-                return;
-              }
+              scanned.current(hit);
+              sheet.current?.close();
+              return;
             }
           } catch {
             // Keep scanning on transient frame errors.
@@ -448,9 +440,37 @@ export function AddressField({
       t.style.height = `${t.scrollHeight}px`;
     }
   }, [value]);
+  // Why the last pasted payment link was refused, shown while the field it emptied stays empty.
+  const [refusedLink, setRefusedLink] = useState<string | null>(null);
+  // The same address pasted from another link changes no value, but its notes may differ.
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const read = value.trim() !== "" && !editing;
   /** Typed, picked from the saved names, or pasted: it all lands here, so the same checks run. */
-  const change = (text: string) => onChange(text.replace(/\s+/g, ""));
+  const change = (text: string) => {
+    setPasteNote(null);
+    if (looksLikePaymentLink(text)) {
+      // A pasted link gives its recipient, never its amount: the notes say the rest.
+      const r = readPaymentLink(text.replace(/\s+/g, ""));
+      if (!r.ok) {
+        // The old address must not stay ready to send after a link that was not taken.
+        forgetLinkNotes();
+        setRefusedLink(r.error);
+        // The field grew to fit the link while it was in it.
+        if (area.current) area.current.style.height = "auto";
+        onChange("");
+        return;
+      }
+      if (r.memo) rememberLinkMemo(r.address, r.memo.base, r.memo.id);
+      keepLinkNotes(r.address, r.notes);
+      setRefusedLink(null);
+      redraw();
+      onChange(r.address);
+      return;
+    }
+    forgetLinkNotes();
+    setRefusedLink(null);
+    onChange(text.replace(/\s+/g, ""));
+  };
   const paste = async () => {
     const pasted = await readPastedAddress(navigator);
     if (pasted.ok) change(pasted.text);
@@ -460,7 +480,10 @@ export function AddressField({
   const saved = useSavedReceiver(receiver?.to ?? "", value);
   useEchoReceiver(receiver?.to, value);
   const refusal = receiver ? receiverRefusal(value, receiver.to) : null;
+  const refused = value.trim() === "" ? refusedLink : null;
+  const linkNotes = linkNotesFor(value.trim());
   const error =
+    refused ??
     refusal ??
     mismatch?.text ??
     (receiver?.error ? friendlyAddressError(receiver.error, chainName(receiver.to)) : null);
@@ -476,7 +499,7 @@ export function AddressField({
         {(aside || chips || canScan) && (
           <div className="lab-aside">
             {chips}
-            {canScan && <QrScanButton onScan={onChange} disabled={disabled} />}
+            {canScan && <QrScanButton onScan={change} disabled={disabled} />}
             {aside}
           </div>
         )}
@@ -486,6 +509,7 @@ export function AddressField({
           <textarea
             ref={area}
             id={id}
+            name="recipient"
             rows={1}
             autoComplete="off"
             autoCapitalize="off"
@@ -528,6 +552,15 @@ export function AddressField({
         <p className="err" id={errId} role="alert">
           {error}
         </p>
+      )}
+      {linkNotes.length > 0 && (
+        <div aria-live="polite">
+          {linkNotes.map((note) => (
+            <p className="hint" key={note}>
+              {note}
+            </p>
+          ))}
+        </div>
       )}
       <AutoTo address={value} receiver={receiver} disabled={disabled} />
       {receiver?.to === "stellar" && (
@@ -829,6 +862,19 @@ function CopyAddress({ value }: { value: string }) {
  * On the way: four stripes that fill as the transfer moves, bottom to top on phones and left to
  * right on desktop; the coin sits on the stripe in progress. `done` is how many are finished.
  */
+/**
+ * The on-the-way screen's line about leaving the page. What it says depends on how the route
+ * completes, so each form writes its own; this only keeps them looking the same as the Stellar
+ * form's "Safe to close this tab" line.
+ */
+export function LeaveLine({ children }: { children: ReactNode }) {
+  return (
+    <div className="mt-3 text-center">
+      <p className="mx-auto max-w-[20rem] text-xs leading-relaxed text-bone/35">{children}</p>
+    </div>
+  );
+}
+
 export function MovingScreen({
   title = "On the way",
   lede,

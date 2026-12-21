@@ -16,6 +16,7 @@ import {
   evmSendsToStellar,
   evmSendsToSui,
   explorerTxUrl,
+  feeRuleFor,
   flatFeeFor,
   formatUsdc6,
   parseUsdc6,
@@ -68,6 +69,7 @@ import {
   AmountField,
   CoinLogo,
   DonePass,
+  LeaveLine,
   MovingScreen,
   ReviewScreen,
   SendBody,
@@ -654,7 +656,12 @@ export function EvmBridgeForm({
         via: wrapperAddress ? { address: wrapperAddress, maxWrapperFee: priced.fee } : null,
         xebraFee:
           !wrapperAddress && priced.xebraFee > 0n && env.feeAddresses.evm
-            ? { address: env.feeAddresses.evm, amount: priced.xebraFee }
+            ? {
+                address: env.feeAddresses.evm,
+                amount: priced.xebraFee,
+                // The rule `flatFeeFor` priced it with, named in the fee's tag.
+                rule: feeRuleFor({ to: destination.cctpDomainId }).id,
+              }
             : null,
         onStep: (s) => setStep(EVM_STEP_LABEL[s](source.name)),
         // An approval can take minutes on a busy chain; the fee is asked for again after it.
@@ -998,6 +1005,11 @@ export function EvmBridgeForm({
               </a>
               <CopyButton value={txHash} label="transaction hash" />
             </p>
+            {/* Circle's Forwarding Service mints on these routes; nothing here takes part in it. */}
+            <LeaveLine>
+              Safe to close this tab: Circle delivers it without this page. To check on it later,
+              look up the transaction above on the claim page.
+            </LeaveLine>
             {shownDelivery &&
               (shownDelivery.status === "unknown" ||
                 shownDelivery.state === "failed" ||
