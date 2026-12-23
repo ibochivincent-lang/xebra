@@ -6,7 +6,7 @@ translators render "network", "fee", or "claim" differently across screens, a pe
 money cannot tell whether two screens mean the same thing.
 
 Use this glossary as the single source of truth for English UI copy and every future translation.
-Full catalogs for Spanish, Brazilian Portuguese, French and Russian are in `apps/web/lib/i18n/messages/`. They are **not published** (`PUBLISHED_LOCALES` is English only) and have **not been reviewed by a native speaker**.
+Full catalogs for Spanish, Brazilian Portuguese, French and Russian are in `apps/web/lib/i18n/messages/`, and the two "stuck transfer" docs guides are translated into Spanish and Portuguese (`apps/docs/content/docs/guides/*.es.mdx`, `*.pt.mdx`). None of them is **published** (`PUBLISHED_LOCALES` is English only, `PUBLISHED_TRANSLATIONS` is empty) and none has **been reviewed by a native speaker**.
 
 ---
 
