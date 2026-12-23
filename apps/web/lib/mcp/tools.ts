@@ -13,6 +13,7 @@ import {
 import type { Deps } from "../api/deps";
 import { ApiError } from "../api/errors";
 import { type DestId, type QuoteOption, createService } from "../api/service";
+import { assetWording } from "../seo/asset-wording";
 import { STELLAR_RECIPIENT_FORMAT, readStellarRecipient } from "../stellar-recipient";
 import { readSuiName } from "../suins";
 import { type Tool, type ToolResult, toolError, toolOk } from "./protocol";
@@ -118,8 +119,7 @@ export function buildTools(deps: Deps): Tool[] {
   const listRoutes: Tool = {
     name: "list_routes",
     title: "List Xebra routes",
-    description:
-      "List every route Xebra can send native USDC on right now: each source chain and the destination chains it reaches. Xebra is a non-custodial bridge built on Circle CCTP: USDC is burned on the source chain and minted as native USDC on the destination, with no wrapped token. Call this first to learn the chain ids the other tools take.",
+    description: `List every route Xebra can send ${assetWording()} on right now: each source chain and the destination chains it reaches. Xebra is a non-custodial bridge built on Circle CCTP: USDC is burned on the source chain and minted as native USDC on the destination, with no wrapped token. Call this first to learn the chain ids the other tools take.`,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: READ_ONLY,
     async run() {
@@ -140,7 +140,7 @@ export function buildTools(deps: Deps): Tool[] {
         ? ""
         : "\nNote: the Stellar contract could not be read just now, so the Stellar list shows only Solana and Arc. More chains may be live; try again shortly.";
       return toolOk(
-        `Xebra routes (native USDC, Circle CCTP):\n${lines.join("\n")}${note}\nTo send, use create_transfer_link and have the person open it and sign in their own wallet.`,
+        `Xebra routes (${assetWording()}, Circle CCTP):\n${lines.join("\n")}${note}\nTo send, use create_transfer_link and have the person open it and sign in their own wallet.`,
         { routes: routes.filter((r) => r.to.length > 0) },
       );
     },
