@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  HUB_TEMPLATES,
-  SEO_LOCALES,
-  renderLocalizedRoute,
-  sitemapAlternates,
-} from "./i18n";
+import { HUB_TEMPLATES, SEO_LOCALES, renderLocalizedRoute, sitemapAlternates } from "./i18n";
 import type { RouteInfo } from "./routes";
 
 const SAMPLE_ROUTE: RouteInfo = {
@@ -27,7 +22,20 @@ describe("localized route and hub templates", () => {
     }
     expect(renderLocalizedRoute(SAMPLE_ROUTE, "en").path).toBe("/bridge/stellar-to-solana");
     expect(renderLocalizedRoute(SAMPLE_ROUTE, "es").path).toBe("/es/bridge/stellar-to-solana");
-    expect(renderLocalizedRoute(SAMPLE_ROUTE, "pt-BR").path).toBe("/pt-BR/bridge/stellar-to-solana");
+    expect(renderLocalizedRoute(SAMPLE_ROUTE, "pt-BR").path).toBe(
+      "/pt-BR/bridge/stellar-to-solana",
+    );
+  });
+
+  it("leaves no section empty, and says a claim-only route does not arrive by itself", () => {
+    for (const locale of SEO_LOCALES) {
+      const { markdown } = renderLocalizedRoute(SAMPLE_ROUTE, locale);
+      for (const section of markdown.split(/^## /m).slice(1)) {
+        expect(section.split("\n").slice(1).join("").trim()).not.toBe("");
+      }
+    }
+    const claimed = renderLocalizedRoute({ ...SAMPLE_ROUTE, via: "claimed" }, "en");
+    expect(claimed.markdown).toContain("does not arrive by itself");
   });
 
   it("emits sitemap alternates only for translated locales and indexed routes", () => {

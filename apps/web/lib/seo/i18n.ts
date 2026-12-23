@@ -13,6 +13,14 @@ export interface RouteTemplateStrings {
   howToSend: string;
   ifStuck: string;
   claimLink: string;
+  /** The "At a glance" lines. */
+  glance: (from: string, to: string) => string[];
+  /** The "How to send" steps. */
+  steps: (from: string, to: string) => string[];
+  /** What to say when a delivery does not arrive: the usual case, into Stellar, and claim-only routes. */
+  stuck: (to: string) => string;
+  stuckStellar: string;
+  stuckClaimed: (to: string) => string;
 }
 
 export interface HubTemplateStrings {
@@ -33,6 +41,18 @@ export const ROUTE_TEMPLATES: Record<SeoLocale, RouteTemplateStrings> = {
     howToSend: "How to send",
     ifStuck: "If it does not arrive",
     claimLink: "claim",
+    glance: (from, to) => [`From: ${from}`, `To: ${to}`, "Coin: native USDC, over Circle's CCTP"],
+    steps: (from, to) => [
+      `Connect your ${from} wallet.`,
+      `Enter the amount and the receiver's ${to} address.`,
+      "Check the fees and what arrives, then sign.",
+    ],
+    stuck: (to) =>
+      `The transfer is not lost. Once Circle has attested it, anyone can finish it on ${to} with the transaction hash.`,
+    stuckStellar:
+      "The transfer is not lost. Check that the receiving Stellar account has added USDC, then anyone can finish it with the transaction hash.",
+    stuckClaimed: (to) =>
+      `It does not arrive by itself. Once Circle has attested it, finish it on ${to} with the transaction hash.`,
   },
   es: {
     title: (from, to) => `Enviar USDC de ${from} a ${to}`,
@@ -44,6 +64,22 @@ export const ROUTE_TEMPLATES: Record<SeoLocale, RouteTemplateStrings> = {
     howToSend: "Cómo enviar",
     ifStuck: "Si no llega",
     claimLink: "reclamar",
+    glance: (from, to) => [
+      `Origen: ${from}`,
+      `Destino: ${to}`,
+      "Moneda: USDC nativo, sobre CCTP de Circle",
+    ],
+    steps: (from, to) => [
+      `Conecta tu billetera de ${from}.`,
+      `Escribe el monto y la dirección de ${to} del destinatario.`,
+      "Revisa las comisiones y lo que llega, y firma.",
+    ],
+    stuck: (to) =>
+      `La transferencia no se pierde. Cuando Circle la atestigua, cualquiera puede completarla en ${to} con el hash de la transacción.`,
+    stuckStellar:
+      "La transferencia no se pierde. Comprueba que la cuenta Stellar que recibe haya agregado USDC; después cualquiera puede completarla con el hash de la transacción.",
+    stuckClaimed: (to) =>
+      `No llega sola. Cuando Circle la atestigua, complétala en ${to} con el hash de la transacción.`,
   },
   "pt-BR": {
     title: (from, to) => `Enviar USDC de ${from} para ${to}`,
@@ -55,6 +91,22 @@ export const ROUTE_TEMPLATES: Record<SeoLocale, RouteTemplateStrings> = {
     howToSend: "Como enviar",
     ifStuck: "Se não chegar",
     claimLink: "resgatar",
+    glance: (from, to) => [
+      `Origem: ${from}`,
+      `Destino: ${to}`,
+      "Moeda: USDC nativo, via CCTP da Circle",
+    ],
+    steps: (from, to) => [
+      `Conecte sua carteira da rede ${from}.`,
+      `Informe o valor e o endereço do destinatário na rede ${to}.`,
+      "Confira as taxas e o que chega, e assine.",
+    ],
+    stuck: (to) =>
+      `A transferência não se perde. Depois que a Circle a atesta, qualquer pessoa pode concluí-la na rede ${to} com o hash da transação.`,
+    stuckStellar:
+      "A transferência não se perde. Confira se a conta Stellar que recebe adicionou USDC; depois qualquer pessoa pode concluí-la com o hash da transação.",
+    stuckClaimed: (to) =>
+      `Ela não chega sozinha. Depois que a Circle a atesta, conclua na rede ${to} com o hash da transação.`,
   },
 };
 
@@ -67,13 +119,15 @@ export const HUB_TEMPLATES: Record<SeoLocale, HubTemplateStrings> = {
   },
   es: {
     title: (chain) => `Enviar USDC hacia y desde ${chain}`,
-    description: (chain) => `Todas las rutas activas de Xebra para enviar USDC nativo hacia y desde ${chain}.`,
+    description: (chain) =>
+      `Todas las rutas activas de Xebra para enviar USDC nativo hacia y desde ${chain}.`,
     heading: (chain) => `Rutas de USDC para ${chain}`,
     routesLabel: "Rutas disponibles",
   },
   "pt-BR": {
     title: (chain) => `Enviar USDC de e para ${chain}`,
-    description: (chain) => `Todas as rotas ativas da Xebra para enviar USDC nativo de e para ${chain}.`,
+    description: (chain) =>
+      `Todas as rotas ativas da Xebra para enviar USDC nativo de e para ${chain}.`,
     heading: (chain) => `Rotas de USDC para ${chain}`,
     routesLabel: "Rotas disponíveis",
   },
@@ -94,11 +148,33 @@ export function renderLocalizedRoute(
   const from = ENDPOINT_NAMES[route.from];
   const to = ENDPOINT_NAMES[route.to];
   const title = t.title(from, to);
+  const stuck =
+    route.to === "stellar"
+      ? t.stuckStellar
+      : route.via === "claimed"
+        ? t.stuckClaimed(to)
+        : t.stuck(to);
+  const markdown = [
+    `# ${title}`,
+    t.intro(from, to),
+    `## ${t.atAGlance}`,
+    t
+      .glance(from, to)
+      .map((line) => `- ${line}`)
+      .join("\n"),
+    `## ${t.howToSend}`,
+    t
+      .steps(from, to)
+      .map((step, i) => `${i + 1}. ${step}`)
+      .join("\n"),
+    `## ${t.ifStuck}`,
+    `${stuck} [${t.claimLink}](/claim)`,
+  ].join("\n\n");
   return {
     path: localePath(`/bridge/${route.slug}`, locale),
     title,
     description: t.description(from, to),
-    markdown: `# ${title}\n\n${t.intro(from, to)}\n\n## ${t.atAGlance}\n\n## ${t.howToSend}\n\n## ${t.ifStuck}\n\n[${t.claimLink}](/claim)\n`,
+    markdown: `${markdown}\n`,
   };
 }
 
